@@ -2,7 +2,7 @@
   "name": "mcpebot",
   "version": "1.0.0",
   "description": "",
-  "main": "MCPE.js",
+  "main": "server.js",
   "scripts": {
     "start": "node server.js",
     "test": "echo \"Error: no test specified\" && exit 1"
@@ -14,8 +14,9 @@
     "bedrock-protocol": "^3.43.0",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
-    "mineflayer": "^4.26.0",
+    "mineflayer": "^4.39.1",
     "node-telegram-bot-api": "^0.66.0",
+    "prismarine-viewer": "^1.33.0",
     "socket.io": "^4.8.4"
   }
 }

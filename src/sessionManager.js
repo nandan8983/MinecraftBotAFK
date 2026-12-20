@@ -7,9 +7,14 @@ const IDLE_TIMEOUT_MS = Number(process.env.IDLE_TIMEOUT_MS) || 30 * 60 * 1000;
 const ALLOW_LOCAL_SERVERS = String(process.env.ALLOW_LOCAL_SERVERS || 'false').toLowerCase() === 'true';
 
 function isPrivateOrLocalHost(host) {
-  const lower = String(host || '').trim().toLowerCase();
+  let lower = String(host || '').trim().toLowerCase();
   if (!lower) return true;
   if (lower === 'localhost' || lower.endsWith('.local')) return true;
+
+  // Handle IPv4-mapped IPv6 addresses like ::ffff:127.0.0.1
+  if (lower.startsWith('::ffff:')) {
+    lower = lower.slice(7);
+  }
 
   if (net.isIP(lower) === 4) {
     const parts = lower.split('.').map(Number);
@@ -104,6 +109,8 @@ class SessionManager {
     } else if (event === 'chat') {
       session.chats.push({ time: new Date().toISOString(), ...payload });
       if (session.chats.length > 100) session.chats.shift();
+    } else if (event === 'status' || event === 'disconnected') {
+      this.io.emit('bots:count', { activeBots: this.countActiveBots(), maxBots: MAX_BOTS });
     }
     this.io.to(sessionId).emit(event, payload);
   }
@@ -128,6 +135,8 @@ class SessionManager {
             food: null,
             position: null,
             players: 0,
+            viewerPort: null,
+            viewerNote: null,
           },
       logs: session.logs.slice(-40),
       chats: session.chats.slice(-40),
@@ -212,6 +221,14 @@ class SessionManager {
         return session.bot.stop();
       case 'getStatus':
         return { ok: true, status: session.bot.getStatus() };
+      case 'getInventory':
+        return session.bot.getInventory();
+      case 'mineBlock':
+        return session.bot.mineBlock(args.blockName, args.count);
+      case 'breakTree':
+        return session.bot.breakTree(args.count);
+      case 'craftItem':
+        return session.bot.craftItem(args.itemName, args.count);
       default:
         return { ok: false, message: `Unknown action "${action}".` };
     }

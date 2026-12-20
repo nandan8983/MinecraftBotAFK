@@ -21,6 +21,44 @@
   </header>
 
   <main class="grid">
+    <!-- Full-width Bot Perspective Feed -->
+    <section class="card viewer-card">
+      <div class="viewer-header">
+        <div>
+          <h2>Bot Perspective (3D First-Person Feed)</h2>
+          <p class="hint" id="viewerHint">Live world view powered by prismarine-viewer (Java bots).</p>
+        </div>
+        <div class="viewer-actions">
+          <button type="button" id="viewerToggleBtn" class="btn secondary">Hide Feed</button>
+          <button type="button" id="viewerReloadBtn" class="btn secondary" disabled>Reload</button>
+          <a id="viewerPopoutLink" class="btn secondary" href="#" target="_blank" rel="noopener" aria-disabled="true">Pop Out ↗</a>
+        </div>
+      </div>
+      <div class="viewer-frame-wrap" id="viewerWrap">
+        <div class="viewer-placeholder" id="viewerPlaceholder">
+          Connect a <strong>Java Edition</strong> bot to see its live perspective (3D for 1.8.8–1.21.4, live 2D radar for all versions including 26.1).
+        </div>
+        <div class="radar-wrap" id="radarWrap" hidden>
+          <canvas id="radarCanvas" width="336" height="336"></canvas>
+          <div class="radar-side">
+            <div class="radar-title">Live 2D Top-Down Radar</div>
+            <p class="hint" id="radarNote">Works on all Java versions (including 26.1).</p>
+            <div class="radar-legend">
+              <span><i style="background:#59a84b"></i> Grass/Dirt</span>
+              <span><i style="background:#8b5a2b"></i> Tree Log</span>
+              <span><i style="background:#2d6a2e"></i> Leaves</span>
+              <span><i style="background:#388bfd"></i> Water</span>
+              <span><i style="background:#8b949e"></i> Stone</span>
+              <span><i style="background:#d29922"></i> Crafting/Chest</span>
+              <span><i style="background:#39d0d8"></i> Player</span>
+              <span><i style="background:#f85149"></i> Mob/Entity</span>
+            </div>
+          </div>
+        </div>
+        <iframe id="viewerFrame" title="Bot 3D Perspective" hidden></iframe>
+      </div>
+    </section>
+
     <!-- Left Column: Connect + Status + Controls -->
     <section class="card">
       <h2>1. Connect Your Bot</h2>
@@ -102,6 +140,12 @@
         <button type="button" class="btn secondary" data-action="getStatus">Refresh Status</button>
       </div>
 
+      <div class="btn-row-3">
+        <button type="button" class="btn secondary" data-action="breakTree">🪓 Break Tree</button>
+        <button type="button" class="btn secondary" data-action="craftItem" data-item="crafting_table">🔨 Craft Table</button>
+        <button type="button" class="btn secondary" data-action="getInventory">🎒 Inventory</button>
+      </div>
+
       <form id="chatForm" class="inline-form">
         <input id="chatInput" type="text" placeholder="Send in-game chat or /command..." maxlength="256" />
         <button type="submit" class="btn primary">Send</button>
@@ -118,8 +162,8 @@
       <p class="hint">Give natural commands. Gemini calls bot actions (move, jump, look, chat, stop, getStatus) only for <strong>your</strong> bot.</p>
 
       <div class="chips">
-        <button type="button" class="chip" data-prompt="Check my bot status and position">Check status</button>
-        <button type="button" class="chip" data-prompt="Move forward for 2 seconds and jump">Walk &amp; jump</button>
+        <button type="button" class="chip" data-prompt="Break a tree and make a crafting table">Break tree &amp; craft table</button>
+        <button type="button" class="chip" data-prompt="Check my inventory">Inventory</button>
         <button type="button" class="chip" data-prompt="Say hello in server chat">Say hello</button>
         <button type="button" class="chip" data-prompt="Stop all movement">Stop</button>
       </div>

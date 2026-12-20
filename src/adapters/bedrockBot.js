@@ -115,7 +115,14 @@ class BedrockBotAdapter {
     });
 
     this.bot.on('error', (err) => {
-      this.emit('log', { level: 'error', message: `Bedrock bot error: ${err.message}` });
+      const msg = err?.message || String(err);
+      let hint = '';
+      if (msg.includes('Ping timed out')) {
+        hint = ' (No Bedrock UDP response — check if the server is online, or try Java Edition if this port is a Java TCP port.)';
+        this.connecting = false;
+        this._pushStatus({ connecting: false, connected: false });
+      }
+      this.emit('log', { level: 'error', message: `Bedrock bot error: ${msg}${hint}` });
     });
 
     this.bot.on('close', () => {
@@ -176,6 +183,22 @@ class BedrockBotAdapter {
 
   async stop() {
     return { ok: true, message: 'Bedrock bot stopped (AFK mode idle).' };
+  }
+
+  async getInventory() {
+    return { ok: false, message: 'Inventory inspection is not supported on the Bedrock prototype yet.', items: [] };
+  }
+
+  async mineBlock() {
+    return { ok: false, message: 'Mining blocks is not supported on the Bedrock prototype yet (use Java Edition).' };
+  }
+
+  async breakTree() {
+    return { ok: false, message: 'Breaking trees is not supported on the Bedrock prototype yet (use Java Edition).' };
+  }
+
+  async craftItem() {
+    return { ok: false, message: 'Crafting items is not supported on the Bedrock prototype yet (use Java Edition).' };
   }
 
   async disconnect() {

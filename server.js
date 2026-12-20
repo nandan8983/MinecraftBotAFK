@@ -11,6 +11,12 @@ const { runGeminiCommand } = require('./src/gemini');
 const PORT = Number(process.env.PORT) || 3000;
 
 const app = express();
+app.disable('x-powered-by');
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  next();
+});
 const server = http.createServer(app);
 const io = new Server(server);
 
@@ -45,13 +51,21 @@ io.on('connection', (socket) => {
   socket.emit('init', sessionManager.getSnapshot(sessionId));
 
   socket.on('bot:connect', async (payload, ack) => {
-    const res = await sessionManager.connectBot(sessionId, payload || {});
-    if (typeof ack === 'function') ack(res);
+    try {
+      const res = await sessionManager.connectBot(sessionId, payload || {});
+      if (typeof ack === 'function') ack(res);
+    } catch (err) {
+      if (typeof ack === 'function') ack({ ok: false, message: `Connect error: ${err.message}` });
+    }
   });
 
   socket.on('bot:disconnect', async (ack) => {
-    const res = await sessionManager.disconnectBot(sessionId);
-    if (typeof ack === 'function') ack(res);
+    try {
+      const res = await sessionManager.disconnectBot(sessionId);
+      if (typeof ack === 'function') ack(res);
+    } catch (err) {
+      if (typeof ack === 'function') ack({ ok: false, message: `Disconnect error: ${err.message}` });
+    }
   });
 
   socket.on('bot:mode', (payload, ack) => {
@@ -60,39 +74,52 @@ io.on('connection', (socket) => {
   });
 
   socket.on('bot:action', async (payload, ack) => {
-    const { action, args } = payload || {};
-    if (action !== 'stop' && session.mode === 'ai') {
-      const msg = { ok: false, message: 'Switch to MANUAL mode to use manual controls (Stop always works).' };
-      if (typeof ack === 'function') ack(msg);
-      return;
+    try {
+      const { action, args } = payload || {};
+      const alwaysAllowed = action === 'stop' || action === 'chat' || action === 'getStatus' || action === 'getInventory';
+      if (!alwaysAllowed && session.mode === 'ai') {
+        const msg = { ok: false, message: 'Switch to MANUAL mode to use movement controls (Chat, Status, Inventory, and Stop always work).' };
+        if (typeof ack === 'function') ack(msg);
+        return;
+      }
+      const res = await sessionManager.runAction(sessionId, action, args || {});
+      if (typeof ack === 'function') ack(res);
+    } catch (err) {
+      if (typeof ack === 'function') ack({ ok: false, message: `Action error: ${err.message}` });
     }
-    const res = await sessionManager.runAction(sessionId, action, args || {});
-    if (typeof ack === 'function') ack(res);
   });
 
   socket.on('gemini:command', async (payload, ack) => {
-    const now = Date.now();
-    if (now - session.lastGeminiCall < 1500) {
-      const msg = { ok: false, reply: 'Please wait a moment before sending another AI command.', actions: [] };
-      if (typeof ack === 'function') ack(msg);
-      return;
+    try {
+      const now = Date.now();
+      if (now - session.lastGeminiCall < 1500) {
+        const msg = { ok: false, reply: 'Please wait a moment before sending another AI command.', actions: [] };
+        if (typeof ack === 'function') ack(msg);
+        return;
+      }
+      session.lastGeminiCall = now;
+
+      if (session.mode !== 'ai') {
+        sessionManager.setMode(sessionId, 'ai');
+      }
+
+      const liveStatus = session.bot ? session.bot.getStatus() : null;
+      const res = await runGeminiCommand(
+        session,
+        payload?.prompt,
+        (name, args) => sessionManager.runAction(sessionId, name, args),
+        liveStatus
+      );
+
+      io.to(sessionId).emit('log', {
+        level: res.ok ? 'info' : 'warn',
+        message: `Gemini ran ${res.actions.length} action(s).`,
+      });
+
+      if (typeof ack === 'function') ack(res);
+    } catch (err) {
+      if (typeof ack === 'function') ack({ ok: false, reply: `Unexpected AI error: ${err.message}`, actions: [] });
     }
-    session.lastGeminiCall = now;
-
-    if (session.mode !== 'ai') {
-      sessionManager.setMode(sessionId, 'ai');
-    }
-
-    const res = await runGeminiCommand(session, payload?.prompt, (name, args) =>
-      sessionManager.runAction(sessionId, name, args)
-    );
-
-    io.to(sessionId).emit('log', {
-      level: res.ok ? 'info' : 'warn',
-      message: `Gemini ran ${res.actions.length} action(s).`,
-    });
-
-    if (typeof ack === 'function') ack(res);
   });
 });
 

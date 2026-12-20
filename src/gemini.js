@@ -1,4 +1,4 @@
-const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.0-flash';
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 
 const BOT_TOOLS = [
   {
@@ -68,6 +68,60 @@ const BOT_TOOLS = [
         description: 'Get the bot current status: server, type, health, food, position, and player count.',
         parameters: { type: 'OBJECT', properties: {} },
       },
+      {
+        name: 'getInventory',
+        description: 'List all items currently in the bot inventory.',
+        parameters: { type: 'OBJECT', properties: {} },
+      },
+      {
+        name: 'breakTree',
+        description: 'Find the nearest tree log within 32 blocks, walk to it, and break it to collect wood logs.',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            count: {
+              type: 'NUMBER',
+              description: 'How many logs to break (1 to 8). Default 1.',
+            },
+          },
+        },
+      },
+      {
+        name: 'mineBlock',
+        description: 'Find the nearest block matching blockName within 32 blocks, walk to it, and dig it.',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            blockName: {
+              type: 'STRING',
+              description: 'Block name substring (e.g. oak_log, dirt, stone, sand).',
+            },
+            count: {
+              type: 'NUMBER',
+              description: 'How many blocks to mine (1 to 8). Default 1.',
+            },
+          },
+          required: ['blockName'],
+        },
+      },
+      {
+        name: 'craftItem',
+        description: 'Craft an item using the bot inventory (auto-crafts planks from logs if crafting a crafting_table).',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            itemName: {
+              type: 'STRING',
+              description: 'Minecraft item ID (e.g. crafting_table, oak_planks, stick).',
+            },
+            count: {
+              type: 'NUMBER',
+              description: 'How many times to craft (1 to 16). Default 1.',
+            },
+          },
+          required: ['itemName'],
+        },
+      },
     ],
   },
 ];
@@ -77,39 +131,96 @@ const SYSTEM_INSTRUCTION = {
     {
       text: [
         'You are the AI controller for a user\'s personal Minecraft bot inside a multi-user web app.',
-        'Use the provided tools to control ONLY this user\'s bot when they ask you to move, jump, look around, chat, stop, or check status.',
+        'Use the provided tools directly to control ONLY this user\'s bot.',
+        'Available high-level actions include breakTree, mineBlock, craftItem (which auto-crafts planks from logs when making a crafting_table), and getInventory.',
+        'Do NOT call getStatus first if current status is already given in the prompt context.',
         'Keep replies short, friendly, and clear.',
-        'If a tool returns ok:false (for example Bedrock does not support movement yet), explain that plainly without making things up.',
+        'If a tool returns ok:false, explain plainly why without making things up.',
       ].join(' '),
     },
   ],
 };
 
-async function callGeminiApi(contents) {
-  const apiKey = process.env.GEMINI_API_KEY;
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    GEMINI_MODEL
-  )}:generateContent?key=${encodeURIComponent(apiKey)}`;
-
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      systemInstruction: SYSTEM_INSTRUCTION,
-      contents,
-      tools: BOT_TOOLS,
-    }),
-  });
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Gemini API ${res.status}: ${errText.slice(0, 300)}`);
-  }
-
-  return res.json();
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function runGeminiCommand(session, userPrompt, executeAction) {
+async function callGeminiApi(contents) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  const primaryModel = process.env.GEMINI_MODEL || GEMINI_MODEL;
+  const modelsToTry = [primaryModel];
+  if (process.env.GEMINI_FALLBACK_MODEL && process.env.GEMINI_FALLBACK_MODEL !== primaryModel) {
+    modelsToTry.push(process.env.GEMINI_FALLBACK_MODEL);
+  }
+
+  let lastError = null;
+
+  for (const model of modelsToTry) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      model
+    )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+    // Retry once on transient 503/429 spikes
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 20000);
+      let res;
+      try {
+        res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            systemInstruction: SYSTEM_INSTRUCTION,
+            contents,
+            tools: BOT_TOOLS,
+          }),
+        });
+      } catch (err) {
+        lastError = new Error(
+          err.name === 'AbortError'
+            ? `Gemini API timed out after 20s (${model}).`
+            : `Gemini fetch error (${model}): ${err.message}`
+        );
+        if (attempt === 0) {
+          await sleep(800);
+          continue;
+        }
+        break;
+      } finally {
+        clearTimeout(timeoutId);
+      }
+
+      if (res.ok) return res.json();
+
+      const errText = await res.text();
+      lastError = new Error(`Gemini API ${res.status} (${model}): ${errText.slice(0, 300)}`);
+
+      if ((res.status === 503 || res.status === 429) && attempt === 0) {
+        await sleep(800);
+        continue;
+      }
+      break;
+    }
+  }
+
+  throw lastError || new Error('Gemini API request failed.');
+}
+
+function trimHistory(history, maxItems = 12) {
+  if (!Array.isArray(history) || history.length <= maxItems) return Array.isArray(history) ? history : [];
+  let sliced = history.slice(-maxItems);
+  // Ensure history starts on a plain user text turn so functionCall/functionResponse pairs stay valid
+  while (sliced.length > 0) {
+    const first = sliced[0];
+    const hasText = Array.isArray(first?.parts) && first.parts.some((p) => typeof p.text === 'string');
+    if (first?.role === 'user' && hasText) break;
+    sliced.shift();
+  }
+  return sliced;
+}
+
+async function runGeminiCommand(session, userPrompt, executeAction, liveStatus = null) {
   if (!process.env.GEMINI_API_KEY) {
     return {
       ok: false,
@@ -123,8 +234,15 @@ async function runGeminiCommand(session, userPrompt, executeAction) {
     return { ok: false, reply: 'Please enter a command.', actions: [] };
   }
 
-  // Keep per-session history bounded
-  const contents = [...session.history.slice(-12), { role: 'user', parts: [{ text: prompt }] }];
+  const statusLine = liveStatus
+    ? `[Live bot status: connected=${liveStatus.connected}, type=${liveStatus.type || 'none'}, health=${liveStatus.health ?? '?'}, food=${liveStatus.food ?? '?'}, pos=${liveStatus.position ? `${liveStatus.position.x},${liveStatus.position.y},${liveStatus.position.z}` : 'unknown'}]\n`
+    : '';
+
+  // Keep per-session history bounded without splitting tool-call pairs
+  const contents = [
+    ...trimHistory(session.history, 10),
+    { role: 'user', parts: [{ text: `${statusLine}${prompt}` }] },
+  ];
   const actionsTaken = [];
 
   try {

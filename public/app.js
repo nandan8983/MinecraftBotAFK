@@ -38,6 +38,161 @@
   const aiInput = document.getElementById('aiInput');
   const aiSendBtn = document.getElementById('aiSendBtn');
 
+  const viewerWrap = document.getElementById('viewerWrap');
+  const viewerFrame = document.getElementById('viewerFrame');
+  const viewerPlaceholder = document.getElementById('viewerPlaceholder');
+  const viewerHint = document.getElementById('viewerHint');
+  const viewerToggleBtn = document.getElementById('viewerToggleBtn');
+  const viewerReloadBtn = document.getElementById('viewerReloadBtn');
+  const viewerPopoutLink = document.getElementById('viewerPopoutLink');
+  const radarWrap = document.getElementById('radarWrap');
+  const radarCanvas = document.getElementById('radarCanvas');
+  const radarNote = document.getElementById('radarNote');
+  const radarCtx = radarCanvas ? radarCanvas.getContext('2d') : null;
+
+  const BLOCK_COLORS = {
+    0: '#11161d', // air
+    1: '#59a84b', // grass/dirt
+    2: '#388bfd', // water
+    3: '#8b5a2b', // log/wood
+    4: '#2d6a2e', // leaves
+    5: '#d29922', // crafting_table/furnace/chest
+    6: '#f97316', // lava
+    7: '#c2b280', // sand/gravel
+    8: '#8b949e', // stone/ore
+    9: '#484f58', // other
+  };
+
+  let currentViewerUrl = '';
+  let viewerHidden = false;
+  let lastRadar = null;
+
+  function drawRadar(data) {
+    if (!radarCtx || !data || !Array.isArray(data.cells)) return;
+    lastRadar = data;
+    const size = data.radius * 2 + 1;
+    const cellPx = radarCanvas.width / size;
+
+    radarCtx.clearRect(0, 0, radarCanvas.width, radarCanvas.height);
+
+    for (let rz = 0; rz < size; rz++) {
+      for (let rx = 0; rx < size; rx++) {
+        const code = data.cells[rz * size + rx] || 0;
+        radarCtx.fillStyle = BLOCK_COLORS[code] || '#11161d';
+        radarCtx.fillRect(rx * cellPx, rz * cellPx, cellPx, cellPx);
+      }
+    }
+
+    // Subtle grid
+    radarCtx.strokeStyle = 'rgba(255,255,255,0.06)';
+    radarCtx.lineWidth = 1;
+    for (let i = 0; i <= size; i++) {
+      const p = i * cellPx;
+      radarCtx.beginPath();
+      radarCtx.moveTo(p, 0);
+      radarCtx.lineTo(p, radarCanvas.height);
+      radarCtx.stroke();
+      radarCtx.beginPath();
+      radarCtx.moveTo(0, p);
+      radarCtx.lineTo(radarCanvas.width, p);
+      radarCtx.stroke();
+    }
+
+    // Nearby entities
+    for (const e of data.entities || []) {
+      const ex = (e.dx + data.radius + 0.5) * cellPx;
+      const ez = (e.dz + data.radius + 0.5) * cellPx;
+      radarCtx.fillStyle = e.type === 'player' ? '#39d0d8' : '#f85149';
+      radarCtx.beginPath();
+      radarCtx.arc(ex, ez, Math.max(3, cellPx * 0.28), 0, Math.PI * 2);
+      radarCtx.fill();
+    }
+
+    // Bot arrow at center (facing yaw)
+    const cx = radarCanvas.width / 2;
+    const cy = radarCanvas.height / 2;
+    radarCtx.save();
+    radarCtx.translate(cx, cy);
+    // In Minecraft yaw=0 faces +Z (south/down on map), yaw=pi/2 faces -X (west/left)
+    radarCtx.rotate(-(data.yaw || 0));
+    radarCtx.fillStyle = '#ffffff';
+    radarCtx.strokeStyle = '#0b0e14';
+    radarCtx.lineWidth = 2;
+    radarCtx.beginPath();
+    radarCtx.moveTo(0, 9);
+    radarCtx.lineTo(-6, -7);
+    radarCtx.lineTo(6, -7);
+    radarCtx.closePath();
+    radarCtx.fill();
+    radarCtx.stroke();
+    radarCtx.restore();
+
+    if (radarNote) {
+      radarNote.textContent = `MC ${data.version || '?'} • X:${data.bx} Y:${data.by} Z:${data.bz} • ${(data.entities || []).length} nearby`;
+    }
+  }
+
+  function updateViewerUI(status) {
+    const port = status?.viewerPort;
+    const isBedrock = status?.type === 'bedrock' && (status?.connected || status?.connecting);
+    const isJavaOnline = status?.type === 'java' && status?.connected;
+    const nextUrl = port ? `http://${window.location.hostname}:${port}` : '';
+
+    if (nextUrl && nextUrl !== currentViewerUrl) {
+      currentViewerUrl = nextUrl;
+      viewerFrame.src = nextUrl;
+      viewerFrame.hidden = false;
+      radarWrap.hidden = true;
+      viewerPlaceholder.hidden = true;
+      viewerReloadBtn.disabled = false;
+      viewerPopoutLink.href = nextUrl;
+      viewerPopoutLink.setAttribute('aria-disabled', 'false');
+      viewerHint.textContent = `Streaming live 3D perspective from ${nextUrl}`;
+    } else if (!nextUrl) {
+      if (currentViewerUrl) {
+        currentViewerUrl = '';
+        viewerFrame.src = 'about:blank';
+      }
+      viewerFrame.hidden = true;
+      viewerReloadBtn.disabled = true;
+      viewerPopoutLink.href = '#';
+      viewerPopoutLink.setAttribute('aria-disabled', 'true');
+
+      if (isJavaOnline) {
+        radarWrap.hidden = false;
+        viewerPlaceholder.hidden = true;
+        viewerHint.textContent = status?.viewerNote || 'Live 2D radar active.';
+        if (lastRadar) drawRadar(lastRadar);
+      } else {
+        radarWrap.hidden = true;
+        viewerPlaceholder.hidden = false;
+        if (status?.viewerNote) {
+          viewerPlaceholder.textContent = status.viewerNote;
+          viewerHint.textContent = '3D viewer unavailable for this Minecraft version.';
+        } else if (isBedrock) {
+          viewerPlaceholder.textContent = '3D bot perspective and 2D radar are available for Java Edition bots only.';
+          viewerHint.textContent = 'Bedrock bots show status and chat only.';
+        } else if (status?.connecting) {
+          viewerPlaceholder.textContent = 'Connecting to server... feed will start once the bot spawns.';
+          viewerHint.textContent = 'Waiting for spawn...';
+        } else {
+          viewerPlaceholder.innerHTML = 'Connect a <strong>Java Edition</strong> bot to see its live perspective (3D for 1.8.8–1.21.4, live 2D radar for all versions including 26.1).';
+          viewerHint.textContent = 'Live world view powered by prismarine-viewer & 2D radar.';
+        }
+      }
+    }
+  }
+
+  viewerToggleBtn.addEventListener('click', () => {
+    viewerHidden = !viewerHidden;
+    viewerWrap.classList.toggle('collapsed', viewerHidden);
+    viewerToggleBtn.textContent = viewerHidden ? 'Show Feed' : 'Hide Feed';
+  });
+
+  viewerReloadBtn.addEventListener('click', () => {
+    if (currentViewerUrl) viewerFrame.src = currentViewerUrl;
+  });
+
   function appendLog(kind, text) {
     const line = document.createElement('div');
     line.className = `log-line ${kind}`;
@@ -93,6 +248,7 @@
 
     disconnectBtn.disabled = !online && !connecting;
     connectBtn.disabled = connecting;
+    updateViewerUI(status);
   }
 
   // Server type toggle
@@ -150,11 +306,21 @@
       } else if (action === 'look') {
         args.yawDelta = Number(btn.dataset.yaw || 0);
         args.pitchDelta = 0;
+      } else if (action === 'breakTree') {
+        args.count = 1;
+        appendLog('info', 'Looking for nearest tree log...');
+      } else if (action === 'craftItem') {
+        args.itemName = btn.dataset.item || 'crafting_table';
+        args.count = 1;
       }
 
       socket.emit('bot:action', { action, args }, (res) => {
-        if (res && !res.ok) appendLog('warn', res.message);
-        else if (action === 'getStatus' && res?.status) updateStatusUI(res.status);
+        if (!res) return;
+        if (!res.ok) appendLog('warn', res.message);
+        else if (action === 'getStatus' && res.status) updateStatusUI(res.status);
+        else if (res.message && (action === 'breakTree' || action === 'craftItem' || action === 'getInventory')) {
+          appendLog('success', res.message);
+        }
       });
     });
   });
@@ -218,6 +384,12 @@
   });
 
   socket.on('status', (status) => updateStatusUI(status));
+  socket.on('bots:count', ({ activeBots, maxBots }) => {
+    activeBotsBadge.textContent = `Bots: ${activeBots}/${maxBots}`;
+  });
+  socket.on('radar', (data) => {
+    if (!currentViewerUrl) drawRadar(data);
+  });
   socket.on('mode', ({ mode }) => updateModeUI(mode));
   socket.on('log', (entry) => appendLog(entry.level || 'info', entry.message));
   socket.on('chat', (entry) => appendLog('chat', `<${entry.sender}> ${entry.message}`));
