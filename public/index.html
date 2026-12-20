@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Minecraft Web Bot + Gemini (Prototype)</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot" id="connDot"></span>
+      <h1>Minecraft Web Bot</h1>
+      <span class="badge">Prototype</span>
+    </div>
+    <div class="topbar-meta">
+      <span class="pill" id="sessionBadge" title="Each browser gets its own isolated bot">Session: ...</span>
+      <span class="pill" id="geminiBadge">Gemini: ...</span>
+      <span class="pill" id="activeBotsBadge">Bots: 0/10</span>
+    </div>
+  </header>
+
+  <main class="grid">
+    <!-- Left Column: Connect + Status + Controls -->
+    <section class="card">
+      <h2>1. Connect Your Bot</h2>
+      <form id="connectForm" class="form">
+        <div class="type-toggle">
+          <button type="button" class="toggle-btn active" data-type="java">Java Edition</button>
+          <button type="button" class="toggle-btn" data-type="bedrock">Bedrock (MCPE)</button>
+        </div>
+
+        <label>
+          Server IP / Hostname
+          <input id="serverHost" type="text" placeholder="play.example.com" required />
+        </label>
+
+        <div class="row-2">
+          <label>
+            Port
+            <input id="serverPort" type="number" min="1" max="65535" value="25565" required />
+          </label>
+          <label>
+            Username
+            <input id="botUsername" type="text" minlength="3" maxlength="16" placeholder="MyBot123" required />
+          </label>
+        </div>
+
+        <label class="checkbox-row">
+          <input id="offlineMode" type="checkbox" checked />
+          <span>Offline / cracked mode (no Microsoft login)</span>
+        </label>
+
+        <div class="btn-row">
+          <button type="submit" id="connectBtn" class="btn primary">Connect Bot</button>
+          <button type="button" id="disconnectBtn" class="btn danger" disabled>Disconnect</button>
+        </div>
+        <p id="connectMsg" class="hint"></p>
+      </form>
+
+      <div class="divider"></div>
+
+      <div class="status-header">
+        <h2>2. Status &amp; Mode</h2>
+        <div class="mode-switch">
+          <button type="button" class="mode-btn active" data-mode="manual">Manual</button>
+          <button type="button" class="mode-btn" data-mode="ai">AI (Gemini)</button>
+        </div>
+      </div>
+
+      <div class="stats">
+        <div class="stat"><span>State</span><strong id="statState">Offline</strong></div>
+        <div class="stat"><span>Type</span><strong id="statType">-</strong></div>
+        <div class="stat"><span>Health</span><strong id="statHealth">-</strong></div>
+        <div class="stat"><span>Food</span><strong id="statFood">-</strong></div>
+        <div class="stat wide"><span>Position</span><strong id="statPos">-</strong></div>
+        <div class="stat"><span>Players</span><strong id="statPlayers">-</strong></div>
+      </div>
+    </section>
+
+    <!-- Center Column: Manual Controls + Server Log -->
+    <section class="card">
+      <h2>3. Manual Controls</h2>
+      <p class="hint">Works directly in <strong>Manual</strong> mode. Stop always works.</p>
+
+      <div class="pad">
+        <div></div>
+        <button type="button" class="pad-btn" data-action="move" data-dir="forward">W<br/><small>Forward</small></button>
+        <div></div>
+
+        <button type="button" class="pad-btn" data-action="move" data-dir="left">A<br/><small>Left</small></button>
+        <button type="button" class="pad-btn stop-btn" data-action="stop">STOP</button>
+        <button type="button" class="pad-btn" data-action="move" data-dir="right">D<br/><small>Right</small></button>
+
+        <button type="button" class="pad-btn" data-action="look" data-yaw="45">↺<br/><small>Look L</small></button>
+        <button type="button" class="pad-btn" data-action="move" data-dir="back">S<br/><small>Back</small></button>
+        <button type="button" class="pad-btn" data-action="look" data-yaw="-45">↻<br/><small>Look R</small></button>
+      </div>
+
+      <div class="btn-row">
+        <button type="button" class="btn secondary" data-action="jump">Jump</button>
+        <button type="button" class="btn secondary" data-action="getStatus">Refresh Status</button>
+      </div>
+
+      <form id="chatForm" class="inline-form">
+        <input id="chatInput" type="text" placeholder="Send in-game chat or /command..." maxlength="256" />
+        <button type="submit" class="btn primary">Send</button>
+      </form>
+
+      <div class="divider"></div>
+      <h3>Server Chat &amp; Event Log</h3>
+      <div id="eventLog" class="log-box"></div>
+    </section>
+
+    <!-- Right Column: Gemini AI Controller -->
+    <section class="card ai-card">
+      <h2>4. Gemini AI Controller</h2>
+      <p class="hint">Give natural commands. Gemini calls bot actions (move, jump, look, chat, stop, getStatus) only for <strong>your</strong> bot.</p>
+
+      <div class="chips">
+        <button type="button" class="chip" data-prompt="Check my bot status and position">Check status</button>
+        <button type="button" class="chip" data-prompt="Move forward for 2 seconds and jump">Walk &amp; jump</button>
+        <button type="button" class="chip" data-prompt="Say hello in server chat">Say hello</button>
+        <button type="button" class="chip" data-prompt="Stop all movement">Stop</button>
+      </div>
+
+      <div id="aiMessages" class="ai-box"></div>
+
+      <form id="aiForm" class="inline-form">
+        <input id="aiInput" type="text" placeholder="Ask Gemini to control your bot..." />
+        <button type="submit" id="aiSendBtn" class="btn primary">Send</button>
+      </form>
+    </section>
+  </main>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
