@@ -14,6 +14,7 @@
       <span class="badge">Prototype</span>
     </div>
     <div class="topbar-meta">
+      <span class="pill" id="vpnBadge">VPN: Disconnected</span>
       <span class="pill" id="sessionBadge" title="Each browser gets its own isolated bot">Session: ...</span>
       <span class="pill" id="geminiBadge">Gemini: ...</span>
       <span class="pill" id="activeBotsBadge">Bots: 0/10</span>
@@ -84,9 +85,39 @@
           </label>
         </div>
 
+        <div class="row-2" id="javaVersionRow">
+          <label>
+            Java Version
+            <select id="javaVersion">
+              <option value="">Auto (detect)</option>
+              <option value="1.21.4">1.21.4</option>
+              <option value="1.21.1">1.21.1</option>
+              <option value="1.20.6">1.20.6</option>
+              <option value="1.20.4">1.20.4</option>
+              <option value="1.20.1">1.20.1</option>
+              <option value="1.19.4">1.19.4</option>
+              <option value="__custom__">Custom...</option>
+            </select>
+          </label>
+          <label id="javaVersionCustomRow" hidden>
+            Custom Version
+            <input id="javaVersionCustom" type="text" maxlength="16" placeholder="e.g. 1.21.3" />
+          </label>
+        </div>
+
         <label class="checkbox-row">
           <input id="offlineMode" type="checkbox" checked />
           <span>Offline / cracked mode (no Microsoft login)</span>
+        </label>
+
+        <label class="checkbox-row" id="proxyRow">
+          <input id="useProxy" type="checkbox" disabled />
+          <span id="proxyLabel">Use backend SOCKS5 proxy (not configured in .env)</span>
+        </label>
+
+        <label id="proxySelectRow" hidden>
+          SOCKS5 Proxy Profile
+          <select id="proxySelect"></select>
         </label>
 
         <div class="btn-row">
@@ -113,6 +144,7 @@
         <div class="stat"><span>Food</span><strong id="statFood">-</strong></div>
         <div class="stat wide"><span>Position</span><strong id="statPos">-</strong></div>
         <div class="stat"><span>Players</span><strong id="statPlayers">-</strong></div>
+        <div class="stat"><span>Route</span><strong id="statProxy">Direct</strong></div>
       </div>
     </section>
 
@@ -159,7 +191,7 @@
     <!-- Right Column: Gemini AI Controller -->
     <section class="card ai-card">
       <h2>4. Gemini AI Controller</h2>
-      <p class="hint">Give natural commands. Gemini calls bot actions (move, jump, look, chat, stop, getStatus) only for <strong>your</strong> bot.</p>
+      <p class="hint">Give natural commands. Gemini calls bot actions (move, jump, look, chat, mine, craft, equipItem, moveInventorySlot, getInventory, stop, getStatus) only for <strong>your</strong> bot.</p>
 
       <div class="chips">
         <button type="button" class="chip" data-prompt="Break a tree and make a crafting table">Break tree &amp; craft table</button>
@@ -175,9 +207,143 @@
         <button type="submit" id="aiSendBtn" class="btn primary">Send</button>
       </form>
     </section>
+
+    <!-- Full-width WireGuard VPN Control Panel -->
+    <section class="card vpn-card" id="vpnCard">
+      <div class="vpn-header">
+        <div>
+          <h2>5. WireGuard VPN Control Panel</h2>
+          <p class="hint">Controls the host OS native WireGuard client (Windows / Linux). Browsers cannot create OS-level VPN tunnels directly.</p>
+        </div>
+        <div class="vpn-header-actions">
+          <span class="vpn-status-pill disconnected" id="vpnStatusPill">Disconnected</span>
+          <button type="button" id="vpnLogoutBtn" class="btn secondary" hidden>Lock Panel</button>
+        </div>
+      </div>
+
+      <div id="vpnPrereqBanner" class="vpn-banner" hidden></div>
+
+      <!-- Auth Gate -->
+      <form id="vpnLoginForm" class="vpn-login-form">
+        <label>
+          VPN Admin Password
+          <input id="vpnPasswordInput" type="password" placeholder="Enter VPN_ADMIN_PASSWORD from .env" autocomplete="current-password" required />
+        </label>
+        <button type="submit" id="vpnLoginBtn" class="btn primary">Unlock VPN Controls</button>
+        <p id="vpnAuthMsg" class="hint"></p>
+      </form>
+
+      <!-- Authenticated VPN Dashboard -->
+      <div id="vpnControls" class="vpn-grid" hidden>
+        <div class="vpn-col">
+          <div class="stats vpn-stats">
+            <div class="stat"><span>Status</span><strong id="vpnStatState">Disconnected</strong></div>
+            <div class="stat"><span>Public IP</span><strong id="vpnStatIp">-</strong></div>
+            <div class="stat"><span>Duration</span><strong id="vpnStatDuration">00:00:00</strong></div>
+            <div class="stat"><span>Data (RX / TX)</span><strong id="vpnStatData">0 B / 0 B</strong></div>
+            <div class="stat"><span>Routing</span><strong id="vpnStatRouting">-</strong></div>
+            <div class="stat"><span>DNS</span><strong id="vpnStatDns">-</strong></div>
+          </div>
+
+          <div class="form">
+            <label>
+              Select WireGuard Server Profile
+              <select id="vpnServerSelect">
+                <option value="">-- No profiles saved --</option>
+              </select>
+            </label>
+
+            <label class="checkbox-row" id="vpnConfirmFullRow" hidden>
+              <input id="vpnConfirmFull" type="checkbox" />
+              <span>Confirm full-tunnel routing (routes <strong>all</strong> host traffic through WireGuard)</span>
+            </label>
+
+            <div class="btn-row">
+              <button type="button" id="vpnConnectBtn" class="btn primary">Connect VPN</button>
+              <button type="button" id="vpnDisconnectBtn" class="btn danger" disabled>Disconnect</button>
+            </div>
+            <div class="btn-row">
+              <button type="button" id="vpnRefreshIpBtn" class="btn secondary">Refresh Public IP</button>
+              <button type="button" id="vpnDeleteServerBtn" class="btn secondary" disabled>Delete Profile</button>
+            </div>
+            <p id="vpnActionMsg" class="hint"></p>
+          </div>
+
+          <div class="divider"></div>
+          <h3>VPN Event Log</h3>
+          <div id="vpnLogBox" class="log-box vpn-log-box"></div>
+        </div>
+
+        <div class="vpn-col">
+          <h3>Add WireGuard Server Profile (Encrypted at Rest)</h3>
+          <form id="vpnAddForm" class="form">
+            <div class="row-2">
+              <label>
+                Profile Name
+                <input id="vpnName" type="text" placeholder="Frankfurt VPS" maxlength="64" required />
+              </label>
+              <label>
+                Region
+                <input id="vpnRegion" type="text" placeholder="EU-Central" maxlength="64" />
+              </label>
+            </div>
+
+            <div class="row-2">
+              <label>
+                Server Endpoint (host:port)
+                <input id="vpnEndpoint" type="text" placeholder="203.0.113.10:51820" required />
+              </label>
+              <label>
+                Client Address (CIDR)
+                <input id="vpnClientAddress" type="text" placeholder="10.8.0.2/32" required />
+              </label>
+            </div>
+
+            <label>
+              Server Public Key (44-char base64)
+              <input id="vpnServerPubKey" type="text" placeholder="WireGuard server public key" required />
+            </label>
+
+            <label>
+              Client Private Key (stored AES-256-GCM encrypted, never returned to browser)
+              <input id="vpnClientPrivKey" type="password" placeholder="WireGuard client private key" autocomplete="off" required />
+            </label>
+
+            <div class="row-2">
+              <label>
+                DNS Servers (prevents DNS leaks)
+                <input id="vpnDns" type="text" value="1.1.1.1, 9.9.9.9" placeholder="1.1.1.1, 9.9.9.9" />
+              </label>
+              <label>
+                Preshared Key (optional)
+                <input id="vpnPsk" type="password" placeholder="Optional 44-char PSK" autocomplete="off" />
+              </label>
+            </div>
+
+            <div class="row-2">
+              <label>
+                Routing Mode (explicit)
+                <select id="vpnRoutingMode">
+                  <option value="split">Split-Tunnel (specific CIDRs only)</option>
+                  <option value="full">Full-Tunnel (0.0.0.0/0, ::/0 — all host traffic)</option>
+                </select>
+              </label>
+              <label id="vpnAllowedIpsLabel">
+                AllowedIPs (Split-Tunnel CIDRs)
+                <input id="vpnAllowedIps" type="text" placeholder="10.8.0.0/24" value="10.8.0.0/24" />
+              </label>
+            </div>
+
+            <button type="submit" id="vpnSaveBtn" class="btn secondary">Save Encrypted Profile</button>
+            <p id="vpnFormMsg" class="hint"></p>
+          </form>
+        </div>
+      </div>
+    </section>
   </main>
 
   <script src="/socket.io/socket.io.js"></script>
   <script src="app.js"></script>
+  <script src="vpn.js"></script>
 </body>
 </html>

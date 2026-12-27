@@ -5,7 +5,6 @@
   const socket = io({ auth: { sessionId } });
 
   let selectedType = 'java';
-  let currentMode = 'manual';
 
   // Elements
   const connDot = document.getElementById('connDot');
@@ -17,7 +16,16 @@
   const serverHost = document.getElementById('serverHost');
   const serverPort = document.getElementById('serverPort');
   const botUsername = document.getElementById('botUsername');
+  const javaVersionRow = document.getElementById('javaVersionRow');
+  const javaVersion = document.getElementById('javaVersion');
+  const javaVersionCustomRow = document.getElementById('javaVersionCustomRow');
+  const javaVersionCustom = document.getElementById('javaVersionCustom');
   const offlineMode = document.getElementById('offlineMode');
+  const proxyRow = document.getElementById('proxyRow');
+  const useProxy = document.getElementById('useProxy');
+  const proxyLabel = document.getElementById('proxyLabel');
+  const proxySelectRow = document.getElementById('proxySelectRow');
+  const proxySelect = document.getElementById('proxySelect');
   const connectBtn = document.getElementById('connectBtn');
   const disconnectBtn = document.getElementById('disconnectBtn');
   const connectMsg = document.getElementById('connectMsg');
@@ -28,6 +36,9 @@
   const statFood = document.getElementById('statFood');
   const statPos = document.getElementById('statPos');
   const statPlayers = document.getElementById('statPlayers');
+  const statProxy = document.getElementById('statProxy');
+  let proxyAvailable = false;
+  let proxyList = [];
 
   const eventLog = document.getElementById('eventLog');
   const chatForm = document.getElementById('chatForm');
@@ -225,7 +236,6 @@
   }
 
   function updateModeUI(mode) {
-    currentMode = mode;
     document.querySelectorAll('.mode-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.mode === mode);
     });
@@ -242,6 +252,9 @@
     statHealth.textContent = status.health !== null && status.health !== undefined ? status.health : '-';
     statFood.textContent = status.food !== null && status.food !== undefined ? status.food : '-';
     statPlayers.textContent = status.players ?? '-';
+    statProxy.textContent = status.usingProxy
+      ? (status.proxyLabel ? `SOCKS5 (${status.proxyLabel})` : 'SOCKS5')
+      : 'Direct';
     statPos.textContent = status.position
       ? `X: ${status.position.x}, Y: ${status.position.y}, Z: ${status.position.z}`
       : '-';
@@ -251,12 +264,60 @@
     updateViewerUI(status);
   }
 
+  function renderProxySelect() {
+    if (!proxySelect) return;
+    const prev = proxySelect.value;
+    proxySelect.innerHTML = '';
+    for (const p of proxyList) {
+      const opt = document.createElement('option');
+      opt.value = p.id;
+      opt.textContent = p.label || p.id;
+      proxySelect.appendChild(opt);
+    }
+    if (prev && proxyList.some((p) => p.id === prev)) {
+      proxySelect.value = prev;
+    }
+  }
+
+  function syncProxyToggleUI() {
+    if (javaVersionRow) {
+      javaVersionRow.hidden = selectedType !== 'java';
+    }
+    if (!proxyRow || !useProxy || !proxyLabel) return;
+    if (selectedType !== 'java') {
+      proxyRow.hidden = true;
+      useProxy.checked = false;
+      if (proxySelectRow) proxySelectRow.hidden = true;
+      return;
+    }
+    proxyRow.hidden = false;
+    useProxy.disabled = !proxyAvailable;
+    if (!proxyAvailable) useProxy.checked = false;
+    proxyLabel.textContent = proxyAvailable
+      ? 'Use backend SOCKS5 proxy (this Java bot session only)'
+      : 'Use backend SOCKS5 proxy (not configured in .env)';
+    if (proxySelectRow) {
+      proxySelectRow.hidden = !(proxyAvailable && useProxy.checked && proxyList.length > 0);
+    }
+  }
+
+  if (useProxy) {
+    useProxy.addEventListener('change', syncProxyToggleUI);
+  }
+
+  if (javaVersion && javaVersionCustomRow) {
+    javaVersion.addEventListener('change', () => {
+      javaVersionCustomRow.hidden = javaVersion.value !== '__custom__';
+    });
+  }
+
   // Server type toggle
   document.querySelectorAll('.toggle-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       selectedType = btn.dataset.type;
       document.querySelectorAll('.toggle-btn').forEach((b) => b.classList.toggle('active', b === btn));
       serverPort.value = selectedType === 'java' ? '25565' : '19132';
+      syncProxyToggleUI();
     });
   });
 
@@ -273,20 +334,30 @@
   connectForm.addEventListener('submit', (e) => {
     e.preventDefault();
     connectMsg.textContent = 'Connecting...';
-    socket.emit(
-      'bot:connect',
-      {
-        serverType: selectedType,
-        host: serverHost.value.trim(),
-        port: Number(serverPort.value),
-        username: botUsername.value.trim(),
-        offline: offlineMode.checked,
-      },
-      (res) => {
-        connectMsg.textContent = res?.message || '';
-        if (!res?.ok) appendLog('error', res?.message || 'Connect failed.');
-      }
-    );
+    let selectedVersion = '';
+    if (selectedType === 'java' && javaVersion) {
+      selectedVersion = javaVersion.value === '__custom__'
+        ? (javaVersionCustom ? javaVersionCustom.value.trim() : '')
+        : javaVersion.value.trim();
+    }
+    const useSelectedProxy = selectedType === 'java' && Boolean(useProxy && useProxy.checked);
+    const payload = {
+      serverType: selectedType,
+      host: serverHost.value.trim(),
+      port: Number(serverPort.value),
+      username: botUsername.value.trim(),
+      offline: offlineMode.checked,
+      useProxy: useSelectedProxy,
+    };
+    if (useSelectedProxy && proxySelect && proxySelect.value) {
+      payload.proxyId = proxySelect.value;
+    }
+    if (selectedVersion) payload.version = selectedVersion;
+
+    socket.emit('bot:connect', payload, (res) => {
+      connectMsg.textContent = res?.message || '';
+      if (!res?.ok) appendLog('error', res?.message || 'Connect failed.');
+    });
   });
 
   disconnectBtn.addEventListener('click', () => {
@@ -366,6 +437,10 @@
     sessionBadge.textContent = `Session: ${sessionId.slice(0, 8)}`;
     geminiBadge.textContent = data.geminiEnabled ? 'Gemini: Ready' : 'Gemini: No API Key';
     activeBotsBadge.textContent = `Bots: ${data.activeBots}/${data.maxBots}`;
+    proxyAvailable = Boolean(data.proxyAvailable);
+    proxyList = Array.isArray(data.proxies) ? data.proxies : [];
+    renderProxySelect();
+    syncProxyToggleUI();
     updateModeUI(data.mode || 'manual');
     updateStatusUI(data.status);
 

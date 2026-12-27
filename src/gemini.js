@@ -122,6 +122,43 @@ const BOT_TOOLS = [
           required: ['itemName'],
         },
       },
+      {
+        name: 'equipItem',
+        description: 'Equip an item from the bot inventory into a hand or armor slot (e.g. sword, pickaxe, shield, armor).',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            itemName: {
+              type: 'STRING',
+              description: 'Minecraft item name or substring from inventory (e.g. diamond_sword, iron_pickaxe, shield, iron_chestplate).',
+            },
+            destination: {
+              type: 'STRING',
+              description: 'Target equipment slot. Default is "hand".',
+              enum: ['hand', 'off-hand', 'head', 'torso', 'legs', 'feet'],
+            },
+          },
+          required: ['itemName'],
+        },
+      },
+      {
+        name: 'moveInventorySlot',
+        description: 'Move or swap an item between two inventory slot indices (armor: 5-8, main inventory: 9-35, hotbar: 36-44, off-hand: 45). Call getInventory first if you need current slot numbers.',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            sourceSlot: {
+              type: 'INTEGER',
+              description: 'Source inventory slot index (0 to 45) containing the item to move.',
+            },
+            destSlot: {
+              type: 'INTEGER',
+              description: 'Destination inventory slot index (0 to 45).',
+            },
+          },
+          required: ['sourceSlot', 'destSlot'],
+        },
+      },
     ],
   },
 ];
@@ -132,7 +169,7 @@ const SYSTEM_INSTRUCTION = {
       text: [
         'You are the AI controller for a user\'s personal Minecraft bot inside a multi-user web app.',
         'Use the provided tools directly to control ONLY this user\'s bot.',
-        'Available high-level actions include breakTree, mineBlock, craftItem (which auto-crafts planks from logs when making a crafting_table), and getInventory.',
+        'Available high-level actions include breakTree, mineBlock, craftItem (which auto-crafts planks from logs when making a crafting_table), getInventory (which includes slot numbers), equipItem (equip weapons, tools, shield, or armor to hand/off-hand/head/torso/legs/feet), and moveInventorySlot (rearrange or swap inventory slots).',
         'Do NOT call getStatus first if current status is already given in the prompt context.',
         'Keep replies short, friendly, and clear.',
         'If a tool returns ok:false, explain plainly why without making things up.',
@@ -235,15 +272,27 @@ async function runGeminiCommand(session, userPrompt, executeAction, liveStatus =
   }
 
   const statusLine = liveStatus
-    ? `[Live bot status: connected=${liveStatus.connected}, type=${liveStatus.type || 'none'}, health=${liveStatus.health ?? '?'}, food=${liveStatus.food ?? '?'}, pos=${liveStatus.position ? `${liveStatus.position.x},${liveStatus.position.y},${liveStatus.position.z}` : 'unknown'}]\n`
-    : '';
+    ? `[Live bot status: connected=${Boolean(liveStatus.connected)}, connecting=${Boolean(liveStatus.connecting)}, type=${liveStatus.type || 'none'}, health=${liveStatus.health ?? '?'}, food=${liveStatus.food ?? '?'}, pos=${liveStatus.position ? `${liveStatus.position.x},${liveStatus.position.y},${liveStatus.position.z}` : 'unknown'}]\n`
+    : '[Live bot status: connected=false, connecting=false, type=none (no bot connected in this browser session)]\n';
 
   // Keep per-session history bounded without splitting tool-call pairs
+  const baseHistory = trimHistory(session.history, 10);
   const contents = [
-    ...trimHistory(session.history, 10),
+    ...baseHistory,
     { role: 'user', parts: [{ text: `${statusLine}${prompt}` }] },
   ];
   const actionsTaken = [];
+
+  const saveCleanHistory = (finalContents) => {
+    // Store clean user prompt without stale [Live bot status: ...] prefixes
+    const cleaned = finalContents.map((turn, idx) => {
+      if (idx === baseHistory.length && turn?.role === 'user' && Array.isArray(turn.parts)) {
+        return { role: 'user', parts: [{ text: prompt }] };
+      }
+      return turn;
+    });
+    session.history = cleaned.slice(-16);
+  };
 
   try {
     // Allow up to 4 tool-calling turns per user message
@@ -267,7 +316,7 @@ async function runGeminiCommand(session, userPrompt, executeAction, liveStatus =
           .join('\n')
           .trim();
 
-        session.history = contents.slice(-16);
+        saveCleanHistory(contents);
         return {
           ok: true,
           reply: replyText || 'Done.',
@@ -290,7 +339,7 @@ async function runGeminiCommand(session, userPrompt, executeAction, liveStatus =
       contents.push({ role: 'user', parts: responseParts });
     }
 
-    session.history = contents.slice(-16);
+    saveCleanHistory(contents);
     return {
       ok: true,
       reply: 'Executed the requested bot actions.',
@@ -305,4 +354,4 @@ async function runGeminiCommand(session, userPrompt, executeAction, liveStatus =
   }
 }
 
-module.exports = { runGeminiCommand };
+module.exports = { runGeminiCommand, BOT_TOOLS, SYSTEM_INSTRUCTION };

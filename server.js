@@ -7,8 +7,14 @@ const { Server } = require('socket.io');
 
 const SessionManager = require('./src/sessionManager');
 const { runGeminiCommand } = require('./src/gemini');
+const { VpnAuth } = require('./src/vpn/auth');
+const { VpnConfigStore } = require('./src/vpn/configStore');
+const { WireGuardManager } = require('./src/vpn/wireguardManager');
+const { createVpnRouter } = require('./src/vpn/routes');
+const { Socks5DiagnosticRunner, createProxyDiagnosticRouter } = require('./src/proxy/socks5Diagnostics');
 
 const PORT = Number(process.env.PORT) || 3000;
+const HOST = process.env.HOST || '127.0.0.1';
 
 const app = express();
 app.disable('x-powered-by');
@@ -21,8 +27,36 @@ const server = http.createServer(app);
 const io = new Server(server);
 
 const sessionManager = new SessionManager(io);
+const vpnAuth = new VpnAuth();
+const vpnConfigStore = new VpnConfigStore();
+vpnConfigStore.cleanupAllRuntimeConfigs();
+const vpnManager = new WireGuardManager({ configStore: vpnConfigStore });
+const proxyDiagnosticRunner = new Socks5DiagnosticRunner();
 
-app.use(express.json());
+const vpnIo = io.of('/vpn');
+vpnIo.use((socket, next) => {
+  const session = vpnAuth.getSessionFromRequest(socket.handshake);
+  if (!session) {
+    return next(new Error('Authentication required'));
+  }
+  socket.vpnSession = session;
+  return next();
+});
+vpnIo.on('connection', (socket) => {
+  socket.join('vpn_admin');
+  socket.emit('vpn:status', vpnManager.getStatus());
+});
+
+vpnManager.on('status', (status) => {
+  vpnIo.to('vpn_admin').emit('vpn:status', status);
+});
+vpnManager.on('log', (entry) => {
+  vpnIo.to('vpn_admin').emit('vpn:log', entry);
+});
+
+app.use(express.json({ limit: '64kb' }));
+app.use('/api/vpn', createVpnRouter({ auth: vpnAuth, configStore: vpnConfigStore, vpnManager }));
+app.use('/api/proxy', createProxyDiagnosticRouter({ auth: vpnAuth, runner: proxyDiagnosticRunner }));
 app.use(express.static(path.join(__dirname, 'public')));
 
 app.get('/ping', (_req, res) => {
@@ -123,6 +157,19 @@ io.on('connection', (socket) => {
   });
 });
 
-server.listen(PORT, () => {
-  console.log(`Minecraft Web Bot Prototype running at http://localhost:${PORT}`);
+function handleShutdown() {
+  try {
+    vpnConfigStore.cleanupAllRuntimeConfigs();
+  } catch {
+    // ignore cleanup errors during shutdown
+  }
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 2000).unref();
+}
+
+process.once('SIGINT', handleShutdown);
+process.once('SIGTERM', handleShutdown);
+
+server.listen(PORT, HOST, () => {
+  console.log(`Minecraft Web Bot Prototype running at http://${HOST}:${PORT}`);
 });

@@ -1,35 +1,11 @@
-const net = require('net');
 const JavaBotAdapter = require('./adapters/javaBot');
 const BedrockBotAdapter = require('./adapters/bedrockBot');
+const { isPrivateOrLocalHost } = require('./adapters/base');
+const { getSocks5Config, listSanitizedProxies, isProxyConfigured } = require('./proxy/socks5Config');
 
 const MAX_BOTS = Number(process.env.MAX_BOTS) || 10;
 const IDLE_TIMEOUT_MS = Number(process.env.IDLE_TIMEOUT_MS) || 30 * 60 * 1000;
 const ALLOW_LOCAL_SERVERS = String(process.env.ALLOW_LOCAL_SERVERS || 'false').toLowerCase() === 'true';
-
-function isPrivateOrLocalHost(host) {
-  let lower = String(host || '').trim().toLowerCase();
-  if (!lower) return true;
-  if (lower === 'localhost' || lower.endsWith('.local')) return true;
-
-  // Handle IPv4-mapped IPv6 addresses like ::ffff:127.0.0.1
-  if (lower.startsWith('::ffff:')) {
-    lower = lower.slice(7);
-  }
-
-  if (net.isIP(lower) === 4) {
-    const parts = lower.split('.').map(Number);
-    if (parts[0] === 127 || parts[0] === 10 || parts[0] === 0) return true;
-    if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return true;
-    if (parts[0] === 192 && parts[1] === 168) return true;
-    if (parts[0] === 169 && parts[1] === 254) return true;
-  }
-  if (net.isIP(lower) === 6) {
-    if (lower === '::1' || lower.startsWith('fe80:') || lower.startsWith('fc') || lower.startsWith('fd')) {
-      return true;
-    }
-  }
-  return false;
-}
 
 function validateConnectInput({ host, port, username, serverType }) {
   const type = String(serverType || '').toLowerCase();
@@ -64,8 +40,9 @@ function validateConnectInput({ host, port, username, serverType }) {
 }
 
 class SessionManager {
-  constructor(io) {
+  constructor(io, options = {}) {
     this.io = io;
+    this.proxyEnv = options.proxyEnv || process.env;
     this.sessions = new Map();
 
     // Clean up idle disconnected sessions periodically
@@ -131,6 +108,9 @@ class SessionManager {
             host: null,
             port: null,
             username: null,
+            usingProxy: false,
+            proxyId: null,
+            proxyLabel: null,
             health: null,
             food: null,
             position: null,
@@ -141,6 +121,8 @@ class SessionManager {
       logs: session.logs.slice(-40),
       chats: session.chats.slice(-40),
       geminiEnabled: Boolean(process.env.GEMINI_API_KEY),
+      proxyAvailable: isProxyConfigured(this.proxyEnv),
+      proxies: listSanitizedProxies(this.proxyEnv),
     };
   }
 
@@ -169,6 +151,28 @@ class SessionManager {
       return { ok: false, message: `Server bot limit reached (${MAX_BOTS}). Try again later.` };
     }
 
+    const useProxy = Boolean(params && params.useProxy === true);
+    let proxyConfig = null;
+    if (useProxy) {
+      if (checked.serverType !== 'java') {
+        return { ok: false, message: 'SOCKS5 proxy is supported for Java Edition bots only.' };
+      }
+      if (!isProxyConfigured(this.proxyEnv)) {
+        return {
+          ok: false,
+          message: 'SOCKS5 proxy is not configured on the backend. Set SOCKS5_PROXY_HOST/PORT or SOCKS5_PROXY_POOL in .env.',
+        };
+      }
+      const requestedProxyId = typeof params.proxyId === 'string' ? params.proxyId.trim() : '';
+      proxyConfig = getSocks5Config(requestedProxyId || null, this.proxyEnv);
+      if (!proxyConfig) {
+        return {
+          ok: false,
+          message: 'Selected SOCKS5 proxy profile was not found on the backend.',
+        };
+      }
+    }
+
     const emit = (event, payload) => this._emit(sessionId, event, payload);
     const adapterParams = {
       host: checked.host,
@@ -176,6 +180,7 @@ class SessionManager {
       username: checked.username,
       offline: params.offline !== false,
       version: params.version || undefined,
+      proxyConfig: checked.serverType === 'java' ? proxyConfig : null,
       emit,
     };
 
@@ -229,6 +234,10 @@ class SessionManager {
         return session.bot.breakTree(args.count);
       case 'craftItem':
         return session.bot.craftItem(args.itemName, args.count);
+      case 'equipItem':
+        return session.bot.equipItem(args.itemName, args.destination);
+      case 'moveInventorySlot':
+        return session.bot.moveInventorySlot(args.sourceSlot, args.destSlot);
       default:
         return { ok: false, message: `Unknown action "${action}".` };
     }

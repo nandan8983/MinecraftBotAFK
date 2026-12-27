@@ -201,6 +201,14 @@ class BedrockBotAdapter {
     return { ok: false, message: 'Crafting items is not supported on the Bedrock prototype yet (use Java Edition).' };
   }
 
+  async equipItem() {
+    return { ok: false, message: 'Equipping items is not supported on the Bedrock prototype yet (use Java Edition).' };
+  }
+
+  async moveInventorySlot() {
+    return { ok: false, message: 'Moving inventory slots is not supported on the Bedrock prototype yet (use Java Edition).' };
+  }
+
   async disconnect() {
     if (this.bot) {
       try {
